@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Generatore chiavi notifiche</title>
+<style>
+body{font:18px/1.4 -apple-system,system-ui,sans-serif;max-width:640px;margin:24px auto;padding:0 18px;color:#222}
+button{font:inherit;font-weight:700;padding:14px 22px;border-radius:14px;border:0;background:#6A1B4D;color:#fff;cursor:pointer}
+textarea{width:100%;font:15px ui-monospace,monospace;padding:10px;border-radius:10px;border:2px solid #ddd;margin:6px 0 16px;word-break:break-all}
+.warn{background:#FFF4E5;border-radius:12px;padding:12px 16px}
+</style></head><body>
+<h1>Chiavi per le notifiche</h1>
+<p>Questa pagina crea le due chiavi (una pubblica e una privata) <b>direttamente nel tuo browser</b>: non vengono inviate a nessuno.</p>
+<button id="go">Crea le chiavi</button>
+<div id="out" hidden>
+  <h3>1. Chiave PUBBLICA</h3><p>Va nel file <code>config.js</code> (campo VAPID_PUBLIC_KEY) <b>e</b> nei segreti di Supabase (VAPID_PUBLIC_KEY).</p>
+  <textarea id="pub" rows="3" readonly></textarea>
+  <h3>2. Chiave PRIVATA</h3><p class="warn"><b>Segreta.</b> Va solo nei segreti di Supabase (VAPID_PRIVATE_KEY). Non scriverla in config.js, non mandarla su WhatsApp, non pubblicarla.</p>
+  <textarea id="priv" rows="2" readonly></textarea>
+  <p>Tocca il testo, seleziona tutto e copia. Poi chiudi questa pagina.</p>
+</div>
+<script>
+const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const fromB64u = (s) => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')), c => c.charCodeAt(0));
+document.getElementById('go').onclick = async () => {
+  const kp = await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'}, true, ['sign','verify']);
+  const jwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
+  const x = fromB64u(jwk.x), y = fromB64u(jwk.y), raw = new Uint8Array(65);
+  raw[0] = 4; raw.set(x,1); raw.set(y,33);
+  document.getElementById('pub').value = b64u(raw);
+  document.getElementById('priv').value = jwk.d;
+  document.getElementById('out').hidden = false;
+};
+</script></body></html>
