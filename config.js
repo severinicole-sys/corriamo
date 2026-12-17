@@ -10,5 +10,5 @@ window.CONFIG = {
   // La chiave "anon" / "publishable" del progetto Supabase
   SUPABASE_ANON_KEY: "sb_publishable_m1dYVeL6mazjRCwrmadU4g_-ajprH0K",
   // La chiave PUBBLICA delle notifiche (generata con tools/vapid.html)
-  VAPID_PUBLIC_KEY: ""
+  VAPID_PUBLIC_KEY: "BHmiOEYJ5Lg-ArIESWZkNLXuLsKnHJYAjAWhLbB0h92WB8uz-Iombw2LwM3l-ng3GHywuSXonxU50D7TsbC780k"
 };
