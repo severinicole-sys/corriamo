@@ -3,7 +3,7 @@
   'use strict';
   const C = window.CONFIG || {};
   ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'VAPID_PUBLIC_KEY'].forEach((k) => { if (typeof C[k] === 'string') C[k] = C[k].trim(); });
-  const APP_VERSION = '2';
+  const APP_VERSION = '3';
   const PEOPLE = {
     nicole: { name: 'Nicole', heart: '💜' },
     elisa: { name: 'Elisa', heart: '💚' }
@@ -45,7 +45,7 @@
     family: store.get('family', null),     // impronta (hash) del codice di famiglia
     me: store.get('me', null),             // 'nicole' | 'elisa'
     code: store.get('code', null),         // il codice in chiaro (normalizzato), solo per mostrarlo nelle Info
-    err: null,                             // ultimo problema di sincronizzazione (testo in italiano)
+    pushErr: null,   err: null,                             // ultimo problema di sincronizzazione (testo in italiano)
     data: store.get('data', {}),           // { "nicole|2026-12-16": {kind, minutes} }
     queue: store.get('queue', []),         // operazioni in attesa di invio
     view: 'home',
@@ -83,7 +83,7 @@
       body: JSON.stringify(Object.assign({ family: S.family }, body))
     });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(j.error || 'http ' + r.status), { status: r.status });
+    if (!r.ok) throw Object.assign(new Error(j.error || 'http ' + r.status), { status: r.status, detail: j.detail || '' });
     return j;
   }
 
@@ -328,6 +328,7 @@
         ${row('Notifiche configurate', pushConfigured() ? 'sì' : 'no')}
         ${row('Versione app', APP_VERSION)}
       </div>
+      ${S.pushErr ? `<p class="note" style="margin-top:12px;color:#C2410C"><b>Ultimo problema con le notifiche:</b> ${S.pushErr}</p>` : ''}
       <p class="note" style="font-size:14px;margin:10px 0 14px">Sui due telefoni l’<b>impronta del codice</b> deve essere <b>identica</b>: se è diversa, i codici non coincidono.</p>
       <button class="btn ghost block" id="sync-now">Sincronizza adesso</button></div>`;
   }
@@ -537,9 +538,14 @@
       const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
       if (!sub) throw new Error('nosub');
       await saveSubscription();
-      await callPush({ action: 'test', endpoint: sub.endpoint });
-      toast('Inviata! Arriva tra qualche secondo');
-    } catch (e) { toast(e.status === 410 ? 'Questo telefono non è registrato: riattiva le notifiche' : 'Invio non riuscito: controlla la connessione'); }
+      const r = await callPush({ action: 'test', endpoint: sub.endpoint });
+      if (r && r.sent === 0) { S.pushErr = 'Il servizio notifiche ha rifiutato l’invio: ' + ((r.errors && r.errors[0]) || (r.removed ? 'iscrizione scaduta, riattiva le notifiche' : 'motivo sconosciuto')); toast('Invio non riuscito, vedi Info'); }
+      else { S.pushErr = null; toast('Inviata! Arriva tra qualche secondo'); }
+    } catch (e) {
+      S.pushErr = e.status === 410 ? 'Il server non trova questo telefono tra quelli registrati.' : 'La funzione di invio ha risposto con un errore' + (e.status ? ' (' + e.status + ')' : '') + ': ' + (e.detail || e.message);
+      toast(e.status === 410 ? 'Telefono non registrato: riattiva le notifiche' : 'Invio non riuscito, vedi Info');
+    }
+    render();
   }
 
   /* ---------- Avvio ---------- */

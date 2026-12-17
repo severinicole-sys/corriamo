@@ -1,6 +1,6 @@
 // Service worker di Corriamo: cache dell'app + notifiche push.
 // Quando modifichi un file dell'app, cambia il numero di VERSION qui sotto.
-const VERSION = 'corriamo-v2';
+const VERSION = 'corriamo-v3';
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'config.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',

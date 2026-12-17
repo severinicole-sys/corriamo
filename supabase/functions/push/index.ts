@@ -62,6 +62,7 @@ const REMINDER_ALTRA = [
 
 async function sendToSubs(subs: any[], payload: Record<string, unknown>) {
   let sent = 0, removed = 0;
+  const errors: string[] = [];
   await Promise.all(subs.map(async (s) => {
     try {
       await webpush.sendNotification(
@@ -75,11 +76,12 @@ async function sendToSubs(subs: any[], payload: Record<string, unknown>) {
         await db.from("push_subs").delete().eq("endpoint", s.endpoint);
         removed++;
       } else {
-        console.error("invio fallito", err?.statusCode, err?.body);
+        console.error("invio fallito", err?.statusCode, err?.body, err?.message);
+        errors.push(`${err?.statusCode ?? ""} ${String(err?.body ?? err?.message ?? "").slice(0, 160)}`.trim());
       }
     }
   }));
-  return { sent, removed };
+  return { sent, removed, errors };
 }
 
 // Registra l'invio; ritorna false se era già stato fatto oggi (così non ci sono doppioni)
@@ -93,10 +95,12 @@ async function claim(family: string, person: string, day: string, kind: string) 
 async function handleOuting(family: string, person: string, day: string) {
   const today = rome().date;
   if (day !== today) return { sent: 0, reason: "non è oggi" };
-  const { data: o } = await db.from("outings").select("person").eq("family", family).eq("person", person).eq("day", today).maybeSingle();
+  const { data: o, error: eo } = await db.from("outings").select("person").eq("family", family).eq("person", person).eq("day", today).maybeSingle();
+  if (eo) throw eo;
   if (!o) return { sent: 0, reason: "uscita non trovata" };          // annullata: non si manda nulla
   if (!(await claim(family, person, today, "outing"))) return { sent: 0, reason: "già inviata oggi" };
-  const { data: subs } = await db.from("push_subs").select("*").eq("family", family).neq("person", person);
+  const { data: subs, error: es } = await db.from("push_subs").select("*").eq("family", family).neq("person", person);
+  if (es) throw es;
   const r = await sendToSubs(subs ?? [], {
     title: "Corriamo", body: `${NAMES[person]} è uscita oggi! ${HEARTS[person]}`, tag: `outing-${person}-${today}`, url: "./",
   });
@@ -130,7 +134,11 @@ async function handleReminder(force: boolean) {
 }
 
 async function handleTest(family: string, endpoint: string) {
-  const { data: s } = await db.from("push_subs").select("*").eq("family", family).eq("endpoint", endpoint).maybeSingle();
+  const { data: s, error } = await db.from("push_subs").select("*").eq("family", family).eq("endpoint", endpoint).maybeSingle();
+  if (error) {
+    console.error("lettura push_subs", error);
+    return json({ error: "lettura del database non riuscita", detail: String(error.message ?? error.code ?? error) }, 500);
+  }
   if (!s) return json({ error: "telefono non registrato" }, 410);
   const r = await sendToSubs([s], { title: "Corriamo", body: "Prova riuscita! Le notifiche funzionano 🎉", tag: "test", url: "./" });
   return json(r);
@@ -157,6 +165,6 @@ Deno.serve(async (req) => {
     return json({ error: "azione sconosciuta" }, 400);
   } catch (err) {
     console.error(err);
-    return json({ error: "errore interno" }, 500);
+    return json({ error: "errore interno", detail: String((err as any)?.message ?? err) }, 500);
   }
 });
