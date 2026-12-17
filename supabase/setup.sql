@@ -96,3 +96,8 @@ grant execute on function public.set_outing(text, text, date, text, int) to anon
 grant execute on function public.remove_outing(text, text, date) to anon, authenticated;
 grant execute on function public.save_sub(text, text, text, text, text) to anon, authenticated;
 grant execute on function public.delete_sub(text, text) to anon, authenticated;
+
+-- Permessi per la funzione di invio notifiche (usa il ruolo interno "service_role").
+-- Nei progetti Supabase più recenti le tabelle nuove non li ricevono in automatico.
+grant usage on schema public to service_role;
+grant select, insert, update, delete on public.outings, public.push_subs, public.notif_log to service_role;
