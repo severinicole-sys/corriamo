@@ -1,6 +1,6 @@
 // Service worker di Corriamo: cache dell'app + notifiche push.
 // Quando modifichi un file dell'app, cambia il numero di VERSION qui sotto.
-const VERSION = 'corriamo-v1';
+const VERSION = 'corriamo-v2';
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'config.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
@@ -8,7 +8,7 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -27,7 +27,7 @@ self.addEventListener('fetch', (e) => {
     const cache = await caches.open(VERSION);
     try {
       const net = await Promise.race([
-        fetch(req),
+        fetch(req, { cache: 'no-cache' }),
         new Promise((_, rej) => setTimeout(() => rej(new Error('lenta')), 4000))
       ]);
       if (net && net.ok) cache.put(req, net.clone());

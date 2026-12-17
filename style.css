@@ -208,6 +208,14 @@ svg.chart line { stroke: var(--line); }
   max-width: 90vw; text-align: center; transition: all .25s; pointer-events: none; z-index: 30;
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
-.sync { text-align: center; font-size: 14px; color: var(--muted); margin-top: 18px; }
+.sync { display: block; width: 100%; min-height: 44px; text-align: center; font-size: 14px; color: var(--muted); margin-top: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.pill { display: inline-block; font-weight: 800; font-size: 18px; padding: 8px 16px; border-radius: 999px; }
+.pill.good { background: color-mix(in srgb, var(--elisa) 18%, transparent); color: var(--elisa-text); }
+.pill.bad { background: #FDE8D7; color: #9A3412; }
+@media (prefers-color-scheme: dark) { .pill.bad { background: #4A2410; color: #FDBA74; } }
+.info { margin-top: 12px; }
+.irow { display: flex; justify-content: space-between; gap: 14px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 16px; }
+.irow span { color: var(--muted); }
+.irow b { text-align: right; word-break: break-word; -webkit-user-select: text; user-select: text; }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

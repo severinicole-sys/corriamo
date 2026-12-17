@@ -2,6 +2,8 @@
 (function () {
   'use strict';
   const C = window.CONFIG || {};
+  ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'VAPID_PUBLIC_KEY'].forEach((k) => { if (typeof C[k] === 'string') C[k] = C[k].trim(); });
+  const APP_VERSION = '2';
   const PEOPLE = {
     nicole: { name: 'Nicole', heart: '💜' },
     elisa: { name: 'Elisa', heart: '💚' }
@@ -42,6 +44,8 @@
   const S = {
     family: store.get('family', null),     // impronta (hash) del codice di famiglia
     me: store.get('me', null),             // 'nicole' | 'elisa'
+    code: store.get('code', null),         // il codice in chiaro (normalizzato), solo per mostrarlo nelle Info
+    err: null,                             // ultimo problema di sincronizzazione (testo in italiano)
     data: store.get('data', {}),           // { "nicole|2026-12-16": {kind, minutes} }
     queue: store.get('queue', []),         // operazioni in attesa di invio
     view: 'home',
@@ -83,6 +87,15 @@
     return j;
   }
 
+  function explain(e) {
+    if (!configured()) return 'L’app non è collegata al database: nel file config.js mancano l’indirizzo e la chiave di Supabase.';
+    if (e && (e.status === 401 || e.status === 403)) return 'Il database ha rifiutato la chiave (errore ' + e.status + '). Controlla la chiave in config.js.';
+    if (e && e.status === 404) return 'Il database non trova le funzioni dell’app (errore 404). Va eseguito il file setup.sql in Supabase.';
+    if (e && (e.status === 400 || e.status === 422)) return 'Il database ha rifiutato i dati (errore ' + e.status + ').';
+    if (e && e.status) return 'Errore del database (' + e.status + ').';
+    return 'Nessuna connessione a internet, oppure l’indirizzo del database in config.js non è corretto.';
+  }
+
   /* ---------- Coda offline e sincronizzazione ---------- */
   function enqueue(op) {
     // un'operazione nuova sullo stesso giorno sostituisce la precedente
@@ -106,12 +119,12 @@
           }
           S.queue.shift(); persist();
         } catch (e) {
-          if (e.offline || (e.status && e.status >= 500)) throw e;   // riproverà più tardi
-          S.queue.shift(); persist();                                // richiesta rifiutata: la scartiamo
+          if (e.status === 400 || e.status === 422) { S.err = explain(e); S.queue.shift(); persist(); }   // dato non valido: lo scartiamo
+          else throw e;                                                                                 // rete, chiave, 404, 5xx: si tiene in coda e si riprova
         }
       }
       S.online = true;
-    } catch (e) { S.online = false; } finally { flushing = false; }
+    } catch (e) { S.online = false; S.err = explain(e); } finally { flushing = false; }
   }
   async function pull() {
     if (!configured() || !S.family) return;
@@ -119,15 +132,26 @@
       const rows = await rpc('get_outings', { p_family: S.family });
       const d = {};
       (rows || []).forEach((r) => { d[key(r.person, r.day)] = { kind: r.kind || null, minutes: r.minutes || null }; });
+      // Prima volta che questo telefono parla col database: carica online le uscite già segnate solo in locale
+      const mk = 'migrated_' + S.family.slice(0, 16);
+      if (!store.get(mk, false)) {
+        Object.keys(S.data).forEach((k) => {
+          if (d[k] || S.queue.some((op) => key(op.person, op.day) === k)) return;
+          const [person, day] = k.split('|'), r = S.data[k];
+          S.queue.push({ type: 'set', person, day, kind: r.kind || null, minutes: r.minutes || null });
+        });
+        store.set(mk, true);
+      }
       S.queue.forEach((op) => { if (op.type === 'set') d[key(op.person, op.day)] = { kind: op.kind || null, minutes: op.minutes || null }; else delete d[key(op.person, op.day)]; });
-      S.data = d; S.online = true; S.lastSync = Date.now(); store.set('lastsync', S.lastSync); persist();
-    } catch (e) { S.online = false; }
+      S.data = d; S.online = true; S.err = null; S.lastSync = Date.now(); store.set('lastsync', S.lastSync); persist();
+    } catch (e) { S.online = false; S.err = explain(e); }
   }
   let syncing = false;
   async function sync() {
     if (syncing || !S.family) return;
+    if (!configured()) { S.err = explain(); render('bg'); return; }
     syncing = true;
-    try { await flush(); if (!S.queue.length) await pull(); } finally { syncing = false; }
+    try { await flush(); if (!S.queue.length) await pull(); if (S.queue.length && S.online) await flush(); } finally { syncing = false; }
     render('bg');
   }
 
@@ -211,7 +235,7 @@
       if (!S._pick) { $('#err').textContent = 'Tocca prima il tuo nome.'; return; }
       if (code.length < 4) { $('#err').textContent = 'Il codice deve avere almeno 4 caratteri.'; return; }
       S.family = await sha256hex('corriamo:' + code);
-      S.me = S._pick; store.set('family', S.family); store.set('me', S.me);
+      S.me = S._pick; S.code = code; store.set('family', S.family); store.set('me', S.me); store.set('code', code);
       S.data = {}; S.queue = []; persist(); render(); sync(); refreshNotifState();
     };
   }
@@ -270,7 +294,42 @@
       </div>` : ''}
       ${calendarHTML()}
       ${statsHTML()}
-      <p class="sync">${!configured() ? 'Solo su questo telefono' : S.queue.length ? 'Da inviare appena torna la connessione' : S.online ? 'Tutto sincronizzato ✓' : 'Offline: i dati sono al sicuro sul telefono'}</p>`;
+      <button class="sync" data-tab="progress" data-goto="info">${syncLabel()}</button>`;
+  }
+
+  const isSynced = () => configured() && !S.err && !!S.lastSync && !S.queue.length;
+  function syncLabel() {
+    if (isSynced()) return 'Sincronizzato ✓ · Info';
+    if (!configured()) return 'Non sincronizzato: solo su questo telefono · tocca per i dettagli';
+    if (S.queue.length && !S.err) return 'Da inviare appena torna la connessione · Info';
+    if (S.err && /connessione/.test(S.err)) return 'Offline: i dati sono al sicuro sul telefono · Info';
+    return 'Non sincronizzato · tocca per i dettagli';
+  }
+  function fmtTime(ts) {
+    if (!ts) return 'mai';
+    const d = new Date(ts), hm = pad(d.getHours()) + ':' + pad(d.getMinutes());
+    return ymd(d) === todayStr() ? 'oggi alle ' + hm : d.getDate() + ' ' + MESI[d.getMonth()] + ' alle ' + hm;
+  }
+  function infoHTML() {
+    const ok = isSynced();
+    let host = 'NON configurato';
+    if (configured()) { try { host = new URL(C.SUPABASE_URL).host; } catch (e) { host = 'indirizzo non valido'; } }
+    const row = (a, b) => `<div class="irow"><span>${a}</span><b>${b}</b></div>`;
+    return `<div class="card" id="info"><h2>Info</h2>
+      <div class="pill ${ok ? 'good' : 'bad'}">${ok ? '● Sincronizzato' : '● Non sincronizzato'}</div>
+      ${ok ? '' : `<p class="note" style="margin:10px 0 4px">${S.err || (S.queue.length ? 'Ci sono uscite in attesa di essere inviate.' : 'Non è ancora avvenuta nessuna sincronizzazione.')}</p>`}
+      <div class="info">
+        ${row('Ultimo aggiornamento', fmtTime(S.lastSync))}
+        ${row('Codice di famiglia', S.code ? S.code : '— (inserito con una versione precedente)')}
+        ${row('Impronta del codice', S.family ? S.family.slice(0, 8) : '—')}
+        ${row('Chi sei su questo telefono', PEOPLE[S.me].name)}
+        ${row('Uscite da inviare', S.queue.length)}
+        ${row('Database', host)}
+        ${row('Notifiche configurate', pushConfigured() ? 'sì' : 'no')}
+        ${row('Versione app', APP_VERSION)}
+      </div>
+      <p class="note" style="font-size:14px;margin:10px 0 14px">Sui due telefoni l’<b>impronta del codice</b> deve essere <b>identica</b>: se è diversa, i codici non coincidono.</p>
+      <button class="btn ghost block" id="sync-now">Sincronizza adesso</button></div>`;
   }
 
   function calendarHTML() {
@@ -338,6 +397,7 @@
         <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafico delle ultime ${weeks} settimane">${g}</svg>
         <p class="note" style="font-size:14px;margin-top:6px">Ogni gruppo è una settimana (la data è il lunedì).${anyMin ? '' : ' Quando segnerete anche i minuti, qui vedrete i minuti.'}</p></div>
       <div class="card"><h2>In tutto</h2>${blocks}</div>
+      ${infoHTML()}
       ${settingsHTML()}`;
   }
 
@@ -378,7 +438,7 @@
 
   /* ---------- Collegamenti ai tocchi ---------- */
   function bind() {
-    app.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { S.view = b.dataset.tab; render(); window.scrollTo(0, 0); });
+    app.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { S.view = b.dataset.tab; render(); if (b.dataset.goto === 'info') { const i = $('#info'); if (i) i.scrollIntoView(); } else window.scrollTo(0, 0); });
     app.querySelectorAll('[data-me]').forEach((b) => b.onclick = () => { S.me = b.dataset.me; store.set('me', S.me); render(); if (S.notif.state === 'on') saveSubscription().catch(() => {}); });
     const big = $('#big');
     if (big) big.onclick = () => {
@@ -411,12 +471,13 @@
     ['#close', '#undo-no'].forEach((s) => { const e = $(s); if (e) e.onclick = close; });
     const ov = $('#ov'); if (ov) ov.onclick = (ev) => { if (ev.target === ov) close(); };
     const yes = $('#undo-yes'); if (yes) yes.onclick = () => { S.confirmUndo = false; setOuting(S.me, todayStr(), false); };
+    const sn = $('#sync-now'); if (sn) sn.onclick = async () => { sn.textContent = 'Un attimo…'; S.err = null; await sync(); toast(isSynced() ? 'Tutto sincronizzato ✓' : 'Non sincronizzato: guarda il motivo qui sopra'); };
     const en = $('#enable-notif'); if (en) en.onclick = enableNotifications;
     const di = $('#disable-notif'); if (di) di.onclick = disableNotifications;
     const te = $('#test-notif'); if (te) te.onclick = testNotification;
     const rs = $('#reset'); if (rs) rs.onclick = () => {
       if (confirm('Vuoi cambiare il codice di famiglia su questo telefono? Le uscite restano salvate online.')) {
-        disableNotifications(true).finally(() => { ['family', 'me', 'data', 'queue', 'lastsync'].forEach(store.del); location.reload(); });
+        disableNotifications(true).finally(() => { ['family', 'me', 'code', 'data', 'queue', 'lastsync'].forEach(store.del); location.reload(); });
       }
     };
   }
@@ -482,7 +543,22 @@
   }
 
   /* ---------- Avvio ---------- */
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    // Aggiornamento automatico: quando c'è una versione nuova dell'app, il telefono la scarica e ricarica da solo
+    let hadController = !!navigator.serviceWorker.controller, reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController) { hadController = true; return; }          // primissima installazione: niente ricarica
+      if (reloading) return;
+      const a = document.activeElement;
+      if (a && a.tagName === 'INPUT') return;                        // non interrompere chi sta scrivendo
+      reloading = true; location.reload();
+    });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+      const check = () => reg.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+      setInterval(check, 30 * 60 * 1000);
+    }).catch(() => {});
+  }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
   window.addEventListener('online', sync);
   setInterval(() => { if (!document.hidden) sync(); }, 60000);
